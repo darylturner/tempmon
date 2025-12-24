@@ -111,7 +111,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
             </tbody>
         </table>
         <div class="chart-container">
-            <h2>Temperature History (Last Hour)</h2>
+            <h2>Temperature History (Last 24 Hours)</h2>
             <canvas id="historyChart"></canvas>
         </div>
         <div class="footer">
@@ -149,7 +149,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
         }}
 
         function updateHistory() {{
-            fetch('/api/history?mins=60')
+            fetch('/api/history?mins=1440')
                 .then(r => r.json())
                 .then(data => {{
                     const probes = Object.keys(data).sort();
@@ -163,11 +163,14 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
         }}
 
         // initial chart setup
-        fetch('/api/history?mins=60')
+        fetch('/api/history?mins=1440')
             .then(r => r.json())
             .then(data => {{
                 const probes = Object.keys(data).sort();
-                const labels = Array.from({{length: 60}}, (_, i) => `-${{60 - i}}m`);
+                const labels = Array.from({{length: 1440}}, (_, i) => {{
+                    const minsAgo = 1440 - i;
+                    return minsAgo % 60 === 0 ? `-${{minsAgo / 60}}h` : '';
+                }});
 
                 const datasets = probes.map((name, i) => ({{
                     label: name,
@@ -191,9 +194,13 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
                         }},
                         scales: {{
                             x: {{
-                                ticks: {{ color: '#d8dee9' }},
-                                grid: {{ color: '#4c566a' }},
-                                title: {{ display: true, text: 'Time', color: '#d8dee9' }}
+                                ticks: {{
+                                    color: '#d8dee9',
+                                    maxRotation: 0,
+                                    autoSkip: true,
+                                    autoSkipPadding: 20
+                                }},
+                                grid: {{ color: '#4c566a' }}
                             }},
                             y: {{
                                 ticks: {{ color: '#d8dee9', callback: v => v + '°C' }},
