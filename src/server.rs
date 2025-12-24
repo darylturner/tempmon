@@ -115,7 +115,7 @@ pub fn start(
 
                         let data = probes.read().unwrap();
                         for (name, probe) in data.iter() {
-                            response_data[name] = probe.history(mins).into();
+                            response_data[name] = serde_json::to_value(probe.history(mins)).unwrap();
                         }
 
                         let response = Response::from_string(response_data.to_string() + "\n").with_header(

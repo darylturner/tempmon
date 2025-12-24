@@ -95,6 +95,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
         }}
     </style>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
 </head>
 <body>
     <div class="container">
@@ -148,6 +149,10 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
                 }});
         }}
 
+        function toChartData(points) {{
+            return points.map(p => ({{ x: p.t, y: p.v }}));
+        }}
+
         function updateHistory() {{
             fetch('/api/history?mins=1440')
                 .then(r => r.json())
@@ -155,7 +160,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
                     const probes = Object.keys(data).sort();
                     probes.forEach((name, i) => {{
                         if (chart.data.datasets[i]) {{
-                            chart.data.datasets[i].data = data[name];
+                            chart.data.datasets[i].data = toChartData(data[name]);
                         }}
                     }});
                     chart.update('none');
@@ -167,14 +172,10 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
             .then(r => r.json())
             .then(data => {{
                 const probes = Object.keys(data).sort();
-                const labels = Array.from({{length: 1440}}, (_, i) => {{
-                    const minsAgo = 1440 - i;
-                    return minsAgo % 60 === 0 ? `-${{minsAgo / 60}}h` : '';
-                }});
 
                 const datasets = probes.map((name, i) => ({{
                     label: name,
-                    data: data[name],
+                    data: toChartData(data[name]),
                     borderColor: colors[i % colors.length],
                     backgroundColor: colors[i % colors.length] + '20',
                     tension: 0.3,
@@ -184,7 +185,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
 
                 chart = new Chart(document.getElementById('historyChart'), {{
                     type: 'line',
-                    data: {{ labels, datasets }},
+                    data: {{ datasets }},
                     options: {{
                         responsive: true,
                         animation: false,
@@ -194,12 +195,13 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
                         }},
                         scales: {{
                             x: {{
-                                ticks: {{
-                                    color: '#d8dee9',
-                                    maxRotation: 0,
-                                    autoSkip: true,
-                                    autoSkipPadding: 20
+                                type: 'time',
+                                time: {{
+                                    unit: 'hour',
+                                    displayFormats: {{ hour: 'HH:mm' }},
+                                    tooltipFormat: 'HH:mm'
                                 }},
+                                ticks: {{ color: '#d8dee9', maxRotation: 0 }},
                                 grid: {{ color: '#4c566a' }}
                             }},
                             y: {{
