@@ -1,17 +1,19 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 use std::thread;
 
 use prometheus::{Encoder, TextEncoder};
 use tiny_http::{Header, Response, Server};
+use serde_json::json;
 
 use crate::html;
+use crate::aggregate::ProbeData;
 
-pub type TempData = Arc<Mutex<HashMap<String, Option<f32>>>>;
+pub type ProbeMap = Arc<RwLock<HashMap<String, ProbeData>>>;
 
 pub fn start(
     port: u16,
-    current_temps: TempData,
+    probes: ProbeMap,
     threads: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let server = Arc::new(
@@ -23,11 +25,23 @@ pub fn start(
 
     for _ in 0..threads {
         let server = server.clone();
-        let current_temps = current_temps.clone();
+        let probes = probes.clone();
 
         thread::spawn(move || {
             for request in server.incoming_requests() {
-                match request.url() {
+                let base = url::Url::parse("http://localhost").unwrap();
+                let parsed = match base.join(request.url()) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let response = Response::from_string(e.to_string()).with_status_code(400);
+                        let _ = request.respond(response);
+                        continue
+                    }
+                };
+
+                eprintln!("url: {}, path: {}", request.url(), parsed.path());
+
+                match parsed.path() {
                     "/metrics" => {
                         let encoder = TextEncoder::new();
                         let metric_families = prometheus::gather();
@@ -44,7 +58,11 @@ pub fn start(
                         let _ = request.respond(response);
                     }
                     "/" => {
-                        let temps = current_temps.lock().unwrap();
+                        let data = probes.read().unwrap();
+                        let temps: HashMap<String, Option<f32>> = data
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.latest))
+                            .collect();
                         let html = html::generate_temperature_page(&temps);
                         let response = Response::from_string(html).with_header(
                             Header::from_bytes(
@@ -59,6 +77,56 @@ pub fn start(
                         let response = Response::from_string("OK");
                         let _ = request.respond(response);
                     }
+                    "/api/averages" => {
+                        let mut mins = 1;
+                        for (k, v) in parsed.query_pairs() {
+                            if k == "mins" {
+                                mins = v.parse().unwrap_or(1);
+                                break
+                            }
+                        }
+
+                        let mut response_data = json!({});
+
+                        let data = probes.read().unwrap();
+                        for (name, probe) in data.iter() {
+                            response_data[name] = probe.avg_over_mins(mins).into();
+                        }
+
+                        let response = Response::from_string(response_data.to_string() + "\n").with_header(
+                            Header::from_bytes(
+                                &b"Content-type"[..],
+                                &b"application/json"[..],
+                            ).unwrap()
+                        );
+
+                        let _ = request.respond(response);
+                    },
+                    "/api/history" => {
+                        let mut mins: usize = 60;
+                        for (k, v) in parsed.query_pairs() {
+                            if k == "mins" {
+                                mins = v.parse().unwrap_or(60);
+                                break
+                            }
+                        }
+
+                        let mut response_data = json!({});
+
+                        let data = probes.read().unwrap();
+                        for (name, probe) in data.iter() {
+                            response_data[name] = probe.history(mins).into();
+                        }
+
+                        let response = Response::from_string(response_data.to_string() + "\n").with_header(
+                            Header::from_bytes(
+                                &b"Content-type"[..],
+                                &b"application/json"[..],
+                            ).unwrap()
+                        );
+
+                        let _ = request.respond(response);
+                    },
                     _ => {
                         let response = Response::from_string("404 Not Found").with_status_code(404);
                         let _ = request.respond(response);

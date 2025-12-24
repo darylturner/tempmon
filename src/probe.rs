@@ -3,7 +3,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+
 const W1_DEVICES_PATH: &str = "/sys/bus/w1/devices";
+
 
 pub struct Probe {
     pub id: String,

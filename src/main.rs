@@ -1,3 +1,4 @@
+mod aggregate;
 mod config;
 mod html;
 mod probe;
@@ -5,7 +6,7 @@ mod server;
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 use std::thread::sleep;
 use std::time;
 
@@ -13,7 +14,7 @@ use prometheus::{register_counter_vec, register_gauge_vec};
 
 use config::load_config;
 use probe::{Probe, discover_probes};
-use server::TempData;
+use server::ProbeMap;
 
 fn run_loop(
     probes: &[Probe],
@@ -21,13 +22,13 @@ fn run_loop(
     interval: time::Duration,
     calibration_offsets: &HashMap<String, f32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let current_temps: TempData = Arc::new(Mutex::new(HashMap::new()));
+    let probe_data: ProbeMap = Arc::new(RwLock::new(HashMap::new()));
 
     // sets up a scope so that the lock is dropped once done
     {
-        let mut temps = current_temps.lock().unwrap();
+        let mut data = probe_data.write().unwrap();
         for probe in probes {
-            temps.insert(probe.name.clone(), None);
+            data.insert(probe.name.clone(), aggregate::ProbeData::new());
         }
     }
 
@@ -50,7 +51,7 @@ fn run_loop(
     )?;
 
     // start http server with two request handler thread
-    server::start(port, Arc::clone(&current_temps), 2)?;
+    server::start(port, probe_data.clone(), 2)?;
 
     // probe loop
     loop {
@@ -67,8 +68,10 @@ fn run_loop(
                         .with_label_values(&[&p.name])
                         .set(temp.into());
 
-                    let mut temps = current_temps.lock().unwrap();
-                    temps.insert(p.name.clone(), Some(temp));
+                    let mut data = probe_data.write().unwrap();
+                    if let Some(probe) = data.get_mut(&p.name) {
+                        probe.update(temp);
+                    }
 
                     println!("probe: {}, temperature: {:.2}°c", p.name, temp);
                 }
@@ -83,8 +86,10 @@ fn run_loop(
                         .with_label_values(&[&p.name, error_type])
                         .inc();
 
-                    let mut temps = current_temps.lock().unwrap();
-                    temps.insert(p.name.clone(), None);
+                    let mut data = probe_data.write().unwrap();
+                    if let Some(probe) = data.get_mut(&p.name) {
+                        probe.clear_latest();
+                    }
 
                     println!("probe: {}, error reading temperature: {}", p.name, e);
                 }

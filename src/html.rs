@@ -104,7 +104,18 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
             color: #81a1c1;
             text-decoration: underline;
         }}
+        .chart-container {{
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #4c566a;
+        }}
+        .chart-container h2 {{
+            color: #eceff4;
+            margin-bottom: 15px;
+            font-size: 1.2em;
+        }}
     </style>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
     <div class="container">
@@ -120,11 +131,58 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
                 {}
             </tbody>
         </table>
+        <div class="chart-container">
+            <h2>Temperature History (Last Hour)</h2>
+            <canvas id="historyChart"></canvas>
+        </div>
         <div class="footer">
             Last updated: {} UTC (auto-refresh every 15s)<br>
             <a href="/metrics">Prometheus Metrics</a> | <a href="/health">Health Check</a>
         </div>
     </div>
+    <script>
+        const colors = ['#88c0d0', '#a3be8c', '#ebcb8b', '#bf616a', '#b48ead', '#81a1c1'];
+
+        fetch('/api/history?mins=60')
+            .then(r => r.json())
+            .then(data => {{
+                const probes = Object.keys(data).sort();
+                const labels = Array.from({{length: 60}}, (_, i) => `-${{60 - i}}m`);
+
+                const datasets = probes.map((name, i) => ({{
+                    label: name,
+                    data: data[name],
+                    borderColor: colors[i % colors.length],
+                    backgroundColor: colors[i % colors.length] + '20',
+                    tension: 0.3,
+                    fill: false,
+                    spanGaps: true
+                }}));
+
+                new Chart(document.getElementById('historyChart'), {{
+                    type: 'line',
+                    data: {{ labels, datasets }},
+                    options: {{
+                        responsive: true,
+                        interaction: {{ intersect: false, mode: 'index' }},
+                        plugins: {{
+                            legend: {{ labels: {{ color: '#eceff4' }} }}
+                        }},
+                        scales: {{
+                            x: {{
+                                ticks: {{ color: '#d8dee9' }},
+                                grid: {{ color: '#4c566a' }},
+                                title: {{ display: true, text: 'Time', color: '#d8dee9' }}
+                            }},
+                            y: {{
+                                ticks: {{ color: '#d8dee9', callback: v => v + '°C' }},
+                                grid: {{ color: '#4c566a' }}
+                            }}
+                        }}
+                    }}
+                }});
+            }});
+    </script>
 </body>
 </html>"#,
         rows, datetime
