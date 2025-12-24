@@ -6,31 +6,11 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
     let mut temp_vec: Vec<_> = temps.iter().collect();
     temp_vec.sort_by_key(|(name, _)| name.as_str());
 
-    for (name, temp) in temp_vec {
-        let temp_display = match temp {
-            Some(t) => {
-                // <22 blue, 22-38 green, 38-42 yellow, >=42 red
-                let color = if *t < 22.0 {
-                    "#88c0d0" // nord8 - frost blue
-                } else if *t < 38.0 {
-                    "#a3be8c" // nord14 - aurora green
-                } else if *t < 42.0 {
-                    "#ebcb8b" // nord13 - aurora yellow
-                } else {
-                    "#bf616a" // nord11 - aurora red
-                };
-                format!(
-                    "<span style='color: {}; font-size: 2em; font-weight: bold;'>{:.2}°C</span>",
-                    color, t
-                )
-            }
-            None => "<span style='color: #d08770; font-style: italic;'>Error</span>".to_string(),
-        };
-
+    for (name, _) in temp_vec {
         rows.push_str(&format!(
             "<tr><td style='padding: 15px; border-bottom: 1px solid #4c566a;'>{}</td>\
-             <td style='padding: 15px; border-bottom: 1px solid #4c566a; text-align: right;'>{}</td></tr>",
-            name, temp_display
+             <td id='temp-{}' style='padding: 15px; border-bottom: 1px solid #4c566a; text-align: right;'>--</td></tr>",
+            name, name
         ));
     }
 
@@ -45,7 +25,6 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta http-equiv="refresh" content="15">
 
     <!-- Apple Mobile Web App -->
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -136,13 +115,54 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
             <canvas id="historyChart"></canvas>
         </div>
         <div class="footer">
-            Last updated: {} UTC (auto-refresh every 15s)<br>
+            Last updated: <span id="last-updated">{}</span> UTC<br>
             <a href="/metrics">Prometheus Metrics</a> | <a href="/health">Health Check</a>
         </div>
     </div>
     <script>
         const colors = ['#88c0d0', '#a3be8c', '#ebcb8b', '#bf616a', '#b48ead', '#81a1c1'];
+        let chart = null;
 
+        function tempColor(t) {{
+            if (t < 22) return '#88c0d0';
+            if (t < 38) return '#a3be8c';
+            if (t < 42) return '#ebcb8b';
+            return '#bf616a';
+        }}
+
+        function formatTemp(t) {{
+            if (t === null) return "<span style='color: #d08770; font-style: italic;'>Error</span>";
+            const color = tempColor(t);
+            return `<span style='color: ${{color}}; font-size: 2em; font-weight: bold;'>${{t.toFixed(2)}}°C</span>`;
+        }}
+
+        function updateCurrentTemps() {{
+            fetch('/api/current')
+                .then(r => r.json())
+                .then(data => {{
+                    for (const [name, temp] of Object.entries(data)) {{
+                        const cell = document.getElementById('temp-' + name);
+                        if (cell) cell.innerHTML = formatTemp(temp);
+                    }}
+                    document.getElementById('last-updated').textContent = new Date().toISOString().slice(0, 19).replace('T', ' ');
+                }});
+        }}
+
+        function updateHistory() {{
+            fetch('/api/history?mins=60')
+                .then(r => r.json())
+                .then(data => {{
+                    const probes = Object.keys(data).sort();
+                    probes.forEach((name, i) => {{
+                        if (chart.data.datasets[i]) {{
+                            chart.data.datasets[i].data = data[name];
+                        }}
+                    }});
+                    chart.update('none');
+                }});
+        }}
+
+        // initial chart setup
         fetch('/api/history?mins=60')
             .then(r => r.json())
             .then(data => {{
@@ -159,11 +179,12 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
                     spanGaps: true
                 }}));
 
-                new Chart(document.getElementById('historyChart'), {{
+                chart = new Chart(document.getElementById('historyChart'), {{
                     type: 'line',
                     data: {{ labels, datasets }},
                     options: {{
                         responsive: true,
+                        animation: false,
                         interaction: {{ intersect: false, mode: 'index' }},
                         plugins: {{
                             legend: {{ labels: {{ color: '#eceff4' }} }}
@@ -181,6 +202,13 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
                         }}
                     }}
                 }});
+
+                // initial load
+                updateCurrentTemps();
+
+                // poll every 15 seconds
+                setInterval(updateCurrentTemps, 15000);
+                setInterval(updateHistory, 60000);
             }});
     </script>
 </body>

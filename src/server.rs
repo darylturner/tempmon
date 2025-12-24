@@ -127,6 +127,23 @@ pub fn start(
 
                         let _ = request.respond(response);
                     },
+                    "/api/current" => {
+                        let mut response_data = json!({});
+
+                        let data = probes.read().unwrap();
+                        for (name, probe) in data.iter() {
+                            response_data[name] = probe.latest.into();
+                        }
+
+                        let response = Response::from_string(response_data.to_string() + "\n").with_header(
+                            Header::from_bytes(
+                                &b"Content-type"[..],
+                                &b"application/json"[..],
+                            ).unwrap()
+                        );
+
+                        let _ = request.respond(response);
+                    },
                     _ => {
                         let response = Response::from_string("404 Not Found").with_status_code(404);
                         let _ = request.respond(response);
