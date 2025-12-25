@@ -112,7 +112,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
             </tbody>
         </table>
         <div class="chart-container">
-            <h2>Temperature History (Last 24 Hours)</h2>
+            <h2>Temperature History</h2>
             <canvas id="historyChart"></canvas>
         </div>
         <div class="footer">
