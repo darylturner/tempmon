@@ -41,17 +41,20 @@ pub struct ProbeData {
 
 impl ProbeData {
     pub fn new() -> Self {
+        Self::new_at(epoch_minutes())
+    }
+
+    pub fn new_at(start: i64) -> Self {
         Self {
             latest: None,
             data: array::from_fn(|_| TimeBucket::empty()),
             head: 0,
-            current: epoch_minutes(),
+            current: start,
         }
     }
 
-    fn advance_current(&mut self) {
-        let now = epoch_minutes();
-        let steps = (now - self.current).clamp(0, MINUTES as i64) as usize;
+    fn advance_to(&mut self, time: i64) {
+        let steps = (time - self.current).clamp(0, MINUTES as i64) as usize;
 
         for _ in 0..steps {
             // advance along the circular buffer one step at a time
@@ -61,14 +64,16 @@ impl ProbeData {
             self.data[self.head] = TimeBucket::empty();
         }
 
-        self.current = now;
+        self.current = time;
     }
 
     pub fn update(&mut self, value: f32) {
-        let now = epoch_minutes();
+        self.update_at(value, epoch_minutes());
+    }
 
-        if now != self.current {
-            self.advance_current();
+    pub fn update_at(&mut self, value: f32, time: i64) {
+        if time != self.current {
+            self.advance_to(time);
         }
 
         self.latest = Some(value);
@@ -130,11 +135,6 @@ impl ProbeData {
         result
     }
 
-    #[cfg(test)]
-    fn advance_by(&mut self, minutes: i64) {
-        self.current -= minutes;
-        self.advance_current();
-    }
 }
 
 #[cfg(test)]
@@ -143,8 +143,8 @@ mod tests {
 
     #[test]
     fn test_single_update() {
-        let mut probe = ProbeData::new();
-        probe.update(25.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(25.0, 0);
 
         assert_eq!(probe.latest, Some(25.0));
         assert_eq!(probe.avg_over_mins(1), Some(25.0));
@@ -152,9 +152,9 @@ mod tests {
 
     #[test]
     fn test_multiple_updates_same_bucket() {
-        let mut probe = ProbeData::new();
-        probe.update(20.0);
-        probe.update(30.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(20.0, 0);
+        probe.update_at(30.0, 0);
 
         assert_eq!(probe.latest, Some(30.0));
         assert_eq!(probe.avg_over_mins(1), Some(25.0));
@@ -162,15 +162,15 @@ mod tests {
 
     #[test]
     fn test_empty_returns_none() {
-        let probe = ProbeData::new();
+        let probe = ProbeData::new_at(0);
         assert_eq!(probe.avg_over_mins(1), None);
         assert_eq!(probe.avg_over_mins(60), None);
     }
 
     #[test]
     fn test_clear_latest() {
-        let mut probe = ProbeData::new();
-        probe.update(25.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(25.0, 0);
         probe.clear_latest();
 
         assert_eq!(probe.latest, None);
@@ -180,10 +180,9 @@ mod tests {
 
     #[test]
     fn test_advance_update() {
-        let mut probe = ProbeData::new();
-        probe.update(20.0);
-        probe.advance_by(1);
-        probe.update(30.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(20.0, 0);
+        probe.update_at(30.0, 1);
 
         // minute 0: 20, minute 1: 30
         assert_eq!(probe.avg_over_mins(1), Some(30.0));
@@ -192,14 +191,12 @@ mod tests {
 
     #[test]
     fn test_avg_over_multiple_minutes() {
-        let mut probe = ProbeData::new();
+        let mut probe = ProbeData::new_at(0);
 
         // add 10, 20, 30 across three minutes
-        probe.update(10.0);
-        probe.advance_by(1);
-        probe.update(20.0);
-        probe.advance_by(1);
-        probe.update(30.0);
+        probe.update_at(10.0, 0);
+        probe.update_at(20.0, 1);
+        probe.update_at(30.0, 2);
 
         assert_eq!(probe.avg_over_mins(1), Some(30.0));
         assert_eq!(probe.avg_over_mins(2), Some(25.0));
@@ -208,20 +205,19 @@ mod tests {
 
     #[test]
     fn test_circular_wrap() {
-        let mut probe = ProbeData::new();
-        probe.update(100.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(100.0, 0);
 
         // advance past the buffer size
-        probe.advance_by(MINUTES as i64 + 5);
-        probe.update(50.0);
+        probe.update_at(50.0, MINUTES as i64 + 5);
 
         assert_eq!(probe.avg_over_mins(MINUTES), Some(50.0));
     }
 
     #[test]
     fn test_avg_clamped_to_buffer_size() {
-        let mut probe = ProbeData::new();
-        probe.update(25.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(25.0, 0);
 
         // asking for more than buffer size should still work
         assert_eq!(probe.avg_over_mins(MINUTES + 100), Some(25.0));
@@ -229,12 +225,10 @@ mod tests {
 
     #[test]
     fn test_history_no_downsampling() {
-        let mut probe = ProbeData::new();
-        probe.update(10.0);
-        probe.advance_by(1);
-        probe.update(20.0);
-        probe.advance_by(1);
-        probe.update(30.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(10.0, 0);
+        probe.update_at(20.0, 1);
+        probe.update_at(30.0, 2);
 
         let history = probe.history(3, 1);
         assert_eq!(history.len(), 3);
@@ -246,16 +240,13 @@ mod tests {
 
     #[test]
     fn test_history_with_downsampling() {
-        let mut probe = ProbeData::new();
+        let mut probe = ProbeData::new_at(0);
 
         // add data across 4 minutes: 10, 20, 30, 40
-        probe.update(10.0);
-        probe.advance_by(1);
-        probe.update(20.0);
-        probe.advance_by(1);
-        probe.update(30.0);
-        probe.advance_by(1);
-        probe.update(40.0);
+        probe.update_at(10.0, 0);
+        probe.update_at(20.0, 1);
+        probe.update_at(30.0, 2);
+        probe.update_at(40.0, 3);
 
         // request 4 minutes with bucket_size=2 -> 2 buckets
         let history = probe.history(4, 2);
@@ -268,21 +259,24 @@ mod tests {
 
     #[test]
     fn test_history_empty_buckets() {
-        let mut probe = ProbeData::new();
-        probe.update(25.0);
-        probe.advance_by(2); // skip a minute
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(25.0, 0);
+
+        // skip to minute 2, leaving minute 1 empty
+        probe.update_at(25.0, 2);
+        probe.clear_latest();
 
         let history = probe.history(3, 1);
         assert_eq!(history.len(), 3);
         assert_eq!(history[0].v, Some(25.0)); // oldest has data
         assert_eq!(history[1].v, None);       // empty
-        assert_eq!(history[2].v, None);       // empty (current, no update)
+        assert_eq!(history[2].v, Some(25.0)); // current has data
     }
 
     #[test]
     fn test_history_clamped_to_buffer() {
-        let mut probe = ProbeData::new();
-        probe.update(25.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(25.0, 0);
 
         // request more than buffer with bucket_size > 1
         // should not overflow or read stale data
@@ -292,10 +286,9 @@ mod tests {
 
     #[test]
     fn test_history_timestamps_chronological() {
-        let mut probe = ProbeData::new();
-        probe.update(10.0);
-        probe.advance_by(1);
-        probe.update(20.0);
+        let mut probe = ProbeData::new_at(0);
+        probe.update_at(10.0, 0);
+        probe.update_at(20.0, 1);
 
         let history = probe.history(2, 1);
         assert_eq!(history.len(), 2);
