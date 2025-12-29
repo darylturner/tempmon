@@ -154,7 +154,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
         }}
 
         function updateHistory() {{
-            fetch('/api/history?mins=1440')
+            fetch('/api/history?mins=1440&size=10')
                 .then(r => r.json())
                 .then(data => {{
                     const probes = Object.keys(data).sort();
@@ -168,7 +168,7 @@ pub fn generate_temperature_page(temps: &HashMap<String, Option<f32>>) -> String
         }}
 
         // initial chart setup
-        fetch('/api/history?mins=1440')
+        fetch('/api/history?mins=1440&size=10')
             .then(r => r.json())
             .then(data => {{
                 const probes = Object.keys(data).sort();

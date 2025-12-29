@@ -104,10 +104,12 @@ pub fn start(
                     },
                     "/api/history" => {
                         let mut mins: usize = 60;
+                        let mut size: usize = 1;
                         for (k, v) in parsed.query_pairs() {
-                            if k == "mins" {
-                                mins = v.parse().unwrap_or(60);
-                                break
+                            match k.as_ref() {
+                                "mins" => mins = v.parse().unwrap_or(60),
+                                "size" => size = v.parse().unwrap_or(1),
+                                _ => {}
                             }
                         }
 
@@ -115,7 +117,7 @@ pub fn start(
 
                         let data = probes.read().unwrap();
                         for (name, probe) in data.iter() {
-                            response_data[name] = serde_json::to_value(probe.history(mins)).unwrap();
+                            response_data[name] = serde_json::to_value(probe.history(mins, size)).unwrap();
                         }
 
                         let response = Response::from_string(response_data.to_string() + "\n").with_header(

@@ -3,7 +3,7 @@ use serde::Serialize;
 
 const MINUTES: usize = 1440; // 24h
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct DataPoint {
     pub t: i64,  // epoch milliseconds
     pub v: Option<f64>,
@@ -100,18 +100,30 @@ impl ProbeData {
         (count > 0).then(|| sum / count as f64)
     }
 
-    pub fn history(&self, minutes: usize) -> Vec<DataPoint> {
-        let mut result = Vec::with_capacity(minutes.min(MINUTES));
+    pub fn history(&self, minutes: usize, bucket_size: usize) -> Vec<DataPoint> {
+        let bucket_size = bucket_size.max(1);
+        let total_minutes = minutes.min(MINUTES);
+        let buckets = total_minutes / bucket_size;
+        let mut result = Vec::with_capacity(buckets);
 
-        for i in (0..minutes.min(MINUTES)).rev() {
-            let idx = (self.head + MINUTES - i) % MINUTES;
-            let bucket = &self.data[idx];
-            let epoch_min = self.current - i as i64;
-            let v = if bucket.count > 0 {
-                Some(bucket.sum / bucket.count as f64)
+        for i in (0..buckets).rev() {
+            let mut sum = 0.0;
+            let mut count = 0;
+            for j in 0..bucket_size {
+                let offset_from_head = i * bucket_size + j;
+                let idx = (self.head + MINUTES - offset_from_head) % MINUTES;
+                let bucket = &self.data[idx];
+                sum += bucket.sum;
+                count += bucket.count;
+            }
+
+            let epoch_min = self.current - (i * bucket_size) as i64;
+            let v = if count > 0 {
+                Some(sum / count as f64)
             } else {
                 None
             };
+
             result.push(DataPoint { t: epoch_min * 60 * 1000, v });
         }
 
@@ -213,5 +225,81 @@ mod tests {
 
         // asking for more than buffer size should still work
         assert_eq!(probe.avg_over_mins(MINUTES + 100), Some(25.0));
+    }
+
+    #[test]
+    fn test_history_no_downsampling() {
+        let mut probe = ProbeData::new();
+        probe.update(10.0);
+        probe.advance_by(1);
+        probe.update(20.0);
+        probe.advance_by(1);
+        probe.update(30.0);
+
+        let history = probe.history(3, 1);
+        assert_eq!(history.len(), 3);
+        // chronological order: oldest first
+        assert_eq!(history[0].v, Some(10.0));
+        assert_eq!(history[1].v, Some(20.0));
+        assert_eq!(history[2].v, Some(30.0));
+    }
+
+    #[test]
+    fn test_history_with_downsampling() {
+        let mut probe = ProbeData::new();
+
+        // add data across 4 minutes: 10, 20, 30, 40
+        probe.update(10.0);
+        probe.advance_by(1);
+        probe.update(20.0);
+        probe.advance_by(1);
+        probe.update(30.0);
+        probe.advance_by(1);
+        probe.update(40.0);
+
+        // request 4 minutes with bucket_size=2 -> 2 buckets
+        let history = probe.history(4, 2);
+        assert_eq!(history.len(), 2);
+        // bucket 0 (oldest): minutes 2-3 ago -> avg(10, 20) = 15
+        // bucket 1 (newest): minutes 0-1 ago -> avg(30, 40) = 35
+        assert_eq!(history[0].v, Some(15.0));
+        assert_eq!(history[1].v, Some(35.0));
+    }
+
+    #[test]
+    fn test_history_empty_buckets() {
+        let mut probe = ProbeData::new();
+        probe.update(25.0);
+        probe.advance_by(2); // skip a minute
+
+        let history = probe.history(3, 1);
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].v, Some(25.0)); // oldest has data
+        assert_eq!(history[1].v, None);       // empty
+        assert_eq!(history[2].v, None);       // empty (current, no update)
+    }
+
+    #[test]
+    fn test_history_clamped_to_buffer() {
+        let mut probe = ProbeData::new();
+        probe.update(25.0);
+
+        // request more than buffer with bucket_size > 1
+        // should not overflow or read stale data
+        let history = probe.history(MINUTES + 100, 2);
+        assert_eq!(history.len(), MINUTES / 2);
+    }
+
+    #[test]
+    fn test_history_timestamps_chronological() {
+        let mut probe = ProbeData::new();
+        probe.update(10.0);
+        probe.advance_by(1);
+        probe.update(20.0);
+
+        let history = probe.history(2, 1);
+        assert_eq!(history.len(), 2);
+        // timestamps should be increasing (oldest to newest)
+        assert!(history[0].t < history[1].t);
     }
 }
