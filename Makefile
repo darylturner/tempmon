@@ -2,7 +2,7 @@
 
 SOURCES := $(wildcard src/*.rs)
 
-build: target/arm-unknown-linux-musleabihf/release/tempmon
+build: target/armv7-unknown-linux-gnueabihf/release/tempmon
 
-target/arm-unknown-linux-musleabihf/release/tempmon: $(SOURCES) Cargo.toml
-	cargo zigbuild --target=arm-unknown-linux-musleabihf --release
+target/armv7-unknown-linux-gnueabihf/release/tempmon: $(SOURCES) Cargo.toml
+	cargo zigbuild --target=armv7-unknown-linux-gnueabihf --release
