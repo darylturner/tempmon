@@ -9,6 +9,9 @@ use serde_json::json;
 use crate::html;
 use crate::aggregate::ProbeData;
 
+const FAVICON: &[u8] = include_bytes!("../assets/favicon.png");
+const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../assets/apple-touch-icon.png");
+
 pub type ProbeMap = Arc<RwLock<HashMap<String, ProbeData>>>;
 
 pub fn start(
@@ -42,6 +45,26 @@ pub fn start(
                 eprintln!("url: {}, path: {}", request.url(), parsed.path());
 
                 match parsed.path() {
+                    "/favicon.png" => {
+                        let response = Response::from_data(FAVICON).with_header(
+                            Header::from_bytes(
+                                &b"Content-Type"[..],
+                                &b"image/x-icon"[..],
+                            )
+                            .unwrap(),
+                        );
+                        let _ = request.respond(response);
+                    }
+                    "/apple-touch-icon.png" => {
+                        let response = Response::from_data(APPLE_TOUCH_ICON).with_header(
+                            Header::from_bytes(
+                                &b"Content-Type"[..],
+                                &b"image/png"[..],
+                            )
+                            .unwrap(),
+                        );
+                        let _ = request.respond(response);
+                    }
                     "/metrics" => {
                         let encoder = TextEncoder::new();
                         let metric_families = prometheus::gather();
