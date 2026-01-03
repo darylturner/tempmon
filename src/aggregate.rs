@@ -1,5 +1,5 @@
-use std::{array, time};
-use serde::Serialize;
+use std::{fs::File, time};
+use serde::{Serialize, Deserialize};
 
 const MINUTES: usize = 1440; // 24h
 
@@ -14,6 +14,7 @@ fn epoch_minutes() -> i64 {
     now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 / 60
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct TimeBucket {
     sum: f64,
     count: u32,
@@ -32,9 +33,10 @@ impl TimeBucket {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeData {
     pub latest: Option<f32>,
-    data: [TimeBucket; MINUTES],
+    data: Vec<TimeBucket>,
     head: usize,
     current: i64,
 }
@@ -44,13 +46,26 @@ impl ProbeData {
         Self::new_at(epoch_minutes())
     }
 
+    pub fn from(location: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let file = std::fs::File::open(location)?;
+        let mut tmp: Self = serde_json::from_reader(file)?;
+        tmp.advance_to(epoch_minutes());
+        Ok(tmp)
+    }
+
     pub fn new_at(start: i64) -> Self {
         Self {
             latest: None,
-            data: array::from_fn(|_| TimeBucket::empty()),
+            data: Vec::with_capacity(MINUTES),
             head: 0,
             current: start,
         }
+    }
+
+    pub fn write(&self, location: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let file = std::fs::File::create(location)?;
+        serde_json::to_writer(file, &self)?;
+        Ok(())
     }
 
     fn advance_to(&mut self, time: i64) {
